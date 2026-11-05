@@ -71,3 +71,4 @@
 - C-p                      = Dentro da seleção retangulo, movimentar uma seleção para baixo
 - C-x r t                  = Dentro da seleção retangulo, inserir novo texto; pressionar <RET> para finalizar
 - C-x r k                  = Dentro da seleção retangulo, cortar/deletar o bloco selecionado.
+- C-x C-s                  = Salva um buffer
