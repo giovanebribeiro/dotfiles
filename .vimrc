@@ -10,7 +10,7 @@ set nocompatible
 filetype off
 
 ""
-" Plugin list
+" Plugin list (After update this list, just reload this file before use 'PluginInstall)
 ""
 set rtp+=$HOME/.vim/bundle/Vundle.vim
 call vundle#begin('$HOME/.vim/bundle/')
@@ -49,13 +49,15 @@ Plugin 'editorconfig/editorconfig-vim'
 Plugin 'skanehira/preview-markdown.vim'
 " A better file finder
 Plugin 'ctrlpvim/ctrlp.vim'
+
+"
+" Wiki/Zettelkasten
+"
+Plugin 'vimwiki/vimwiki'
+Plugin 'michal-h21/vim-zettel'
 " Must come before vim-markdown
 Plugin 'godlygeek/tabular'
-" A nice markdown editor 
 Plugin 'preservim/vim-markdown'
-" 
-Plugin 'mrded/vim-github-codeowners', {'do': 'npm install'}
-
 
 "
 " General programming
@@ -67,6 +69,10 @@ Plugin 'sheerun/vim-polyglot'
 Plugin 'vim-scripts/VimCompletesMe'
 " Syntax checker
 Plugin 'vim-syntastic/syntastic'
+" REST Client
+Plugin 'diepm/vim-rest-console'
+" Github Codeowners
+Plugin 'mrded/vim-github-codeowners', {'do': 'npm install'}
 
 " 
 " Appearance
@@ -89,8 +95,7 @@ Plugin 'vim-scripts/loremipsum'
 Plugin 'mhinz/vim-startify'
 " Chordpro support
 Plugin 'vim-scripts/chordpro.vim'
-" REST Client
-Plugin 'diepm/vim-rest-console' 
+ 
 
 call vundle#end()            " required
 filetype plugin indent on    " required
@@ -196,6 +201,11 @@ augroup remember_folds
   autocmd BufWinEnter * silent! loadview
 augroup END
 
+"Zettelkasten
+let g:nv_search_paths = ['~/org/03-resources/']
+let g:vimwiki_list = [{'path': '~/org/03-resources/', 'syntax': 'markdown', 'ext': 'md'}]
+let g:vimwiki_global_ext = 0
+
 ""
 " Look and Feel
 ""
@@ -265,8 +275,10 @@ nmap <Leader>a  ggVG                                                            
 noremap <Leader>Y "+y
 noremap <Leader>X "+x
 noremap <Leader>P "+p
+" Creates a new Zettelkasten note
+noremap <leader>zn :ZettelNew<space> 
 
-" Better scrolling
+"Better scrolling
 noremap <C-j> 10<C-e>
 noremap <C-k> 10<C-y>
 
