@@ -1,0 +1,134 @@
+#!/usr/bin/env bash
+# zk - manage Zettelkasten notes (vimwiki + vim-zettel) without opening vim by hand.
+#
+#   zk new  [title]   fuzzy-search notes; if none selected/matched, create one via :ZettelNew
+#   zk open [title]   fuzzy-search notes and open the selected one; never creates
+#
+# Env:
+#   ZK_DIR  notes root (default: ~/org/03-resources, same as g:vimwiki_list in .vimrc)
+
+set -euo pipefail
+
+readonly NOTES_DIR="${ZK_DIR:-$HOME/org/03-resources}"
+readonly EDITOR_CMD="${ZK_EDITOR:-vim}"
+readonly TAB=$'\t'
+
+usage() {
+  cat >&2 <<'EOF'
+usage: zk <command> [title]
+
+commands:
+  new  [title]   search notes; create a new one (vim-zettel) when nothing is chosen
+  open [title]   search notes and open the chosen one (never creates)
+
+inside the picker:
+  enter    open the highlighted note
+  ctrl-n   (new only) create a note titled with the current query
+EOF
+  exit 2
+}
+
+die() {
+  printf 'zk: %s\n' "$*" >&2
+  exit 1
+}
+
+require() {
+  command -v "$1" >/dev/null 2>&1 || die "missing dependency: $1"
+}
+
+# Emits "<title>\t<path relative to NOTES_DIR>" per note. The title comes from the
+# front matter ("title: ..."), falling back to the file name.
+list_notes() {
+  find "$NOTES_DIR" -type f \( -name '*.md' -o -name '*.org' \) -not -path '*/.*' -print0 |
+    sort -z |
+    while IFS= read -r -d '' file; do
+      local title rel
+      title=$(sed -n -E '1,15{s/^(title:|#\+title:)[[:space:]]*//Ip}' "$file" | head -n 1)
+      rel=${file#"$NOTES_DIR"/}
+      printf '%s\t%s\n' "${title:-${rel%.*}}" "$rel"
+    done
+}
+
+# Runs fzf over the notes. Prints three lines on stdout: key pressed, query, and
+# selected relative path (any may be empty). Returns fzf's exit status.
+pick_note() {
+  local query=$1 expect=$2
+  local -a args=(
+    --delimiter "$TAB" --with-nth 1
+    --prompt 'note> ' --height 40% --reverse
+    --preview "head -n 40 -- '$NOTES_DIR'/{2}" --preview-window 'right:50%:wrap'
+    --print-query --query "$query"
+  )
+  [[ -n $expect ]] && args+=(--expect "$expect")
+  list_notes | fzf "${args[@]}"
+}
+
+open_note() {
+  cd "$NOTES_DIR"
+  exec "$EDITOR_CMD" -- "$1"
+}
+
+create_note() {
+  local title=$1
+  [[ -n $title ]] || die 'empty title, nothing to create'
+  # '|' would terminate the ex command passed to vim
+  title=${title//|/ }
+  # vim must be able to resolve the vimwiki: wiki 0 is used when outside a wiki buffer
+  exec "$EDITOR_CMD" "+ZettelNew $title"
+}
+
+cmd_search() {
+  local mode=$1 query=$2
+  local expect='' status=0 out
+  [[ $mode == new ]] && expect=ctrl-n
+
+  # --print-query output: query line, [key line when --expect], selection line
+  out=$(pick_note "$query" "$expect") || status=$?
+
+  local -a lines=()
+  [[ -n $out ]] && mapfile -t lines <<<"$out"
+
+  case $status in
+    0 | 1) ;;
+    130) exit 130 ;; # Esc / ctrl-c: abort silently
+    *) die "fzf failed (exit $status)" ;;
+  esac
+
+  local typed=${lines[0]:-} key='' selection=''
+  if [[ $mode == new ]]; then
+    key=${lines[1]:-}
+    selection=${lines[2]:-}
+  else
+    selection=${lines[1]:-}
+  fi
+  selection=${selection#*"$TAB"}
+
+  if [[ $mode == new ]]; then
+    if [[ $key == ctrl-n || -z $selection ]]; then
+      create_note "$typed"
+    fi
+    open_note "$selection"
+  fi
+
+  [[ -n $selection ]] || die "no note found${typed:+ for: $typed}"
+  open_note "$selection"
+}
+
+main() {
+  require fzf
+  require "$EDITOR_CMD"
+  [[ -d $NOTES_DIR ]] || die "notes directory not found: $NOTES_DIR"
+
+  local cmd=${1:-}
+  [[ -n $cmd ]] || usage
+  shift
+
+  case $cmd in
+    new | open) cmd_search "$cmd" "$*" ;;
+    -h | --help | help) usage ;;
+    *) printf 'zk: unknown command: %s\n' "$cmd" >&2; usage ;;
+  esac
+}
+
+main "$@"
