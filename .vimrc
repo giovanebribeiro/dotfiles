@@ -202,8 +202,8 @@ augroup remember_folds
 augroup END
 
 "Zettelkasten
-let g:nv_search_paths = ['~/org/03-resources/']
-let g:vimwiki_list = [{'path': '~/org/03-resources/', 'syntax': 'markdown', 'ext': 'md'}]
+let g:nv_search_paths = ['~/org/']
+let g:vimwiki_list = [{'path': '~/org/', 'syntax': 'markdown', 'ext': 'md'}]
 let g:vimwiki_global_ext = 0
 let g:zettel_format = "%y%m%d-%H%M-%title"
 

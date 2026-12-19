@@ -5,11 +5,11 @@
 #   zk open [title]   fuzzy-search notes and open the selected one; never creates
 #
 # Env:
-#   ZK_DIR  notes root (default: ~/org/03-resources, same as g:vimwiki_list in .vimrc)
+#   ZK_DIR  notes root (default: ~/org, same as g:vimwiki_list in .vimrc)
 
 set -euo pipefail
 
-readonly NOTES_DIR="${ZK_DIR:-$HOME/org/03-resources}"
+readonly NOTES_DIR="${ZK_DIR:-$HOME/org}"
 readonly EDITOR_CMD="${ZK_EDITOR:-vim}"
 readonly TAB=$'\t'
 
@@ -45,7 +45,8 @@ require() {
 # Emits "<title>\t<path relative to NOTES_DIR>" per note. The title comes from the
 # front matter ("title: ..."), falling back to the file name.
 list_notes() {
-  find "$NOTES_DIR" -type f \( -name '*.md' -o -name '*.org' \) -not -path '*/.*' -print0 |
+  find "$NOTES_DIR" -type f \( -name '*.md' -o -name '*.org' \) -not -path '*/.*' \
+    -not -path "$NOTES_DIR/utils/*" -not -path "$NOTES_DIR/README.md" -print0 |
     sort -z |
     while IFS= read -r -d '' file; do
       local title rel
