@@ -205,6 +205,7 @@ augroup END
 let g:nv_search_paths = ['~/org/03-resources/']
 let g:vimwiki_list = [{'path': '~/org/03-resources/', 'syntax': 'markdown', 'ext': 'md'}]
 let g:vimwiki_global_ext = 0
+let g:zettel_format = "%y%m%d-%H%M-%title"
 
 ""
 " Look and Feel
@@ -275,8 +276,9 @@ nmap <Leader>a  ggVG                                                            
 noremap <Leader>Y "+y
 noremap <Leader>X "+x
 noremap <Leader>P "+p
-" Creates a new Zettelkasten note
+" ** Zettelkasten note
 noremap <leader>zn :ZettelNew<space> 
+noremap <leader>zo :ZettelOpen<CR> 
 
 "Better scrolling
 noremap <C-j> 10<C-e>

@@ -15,11 +15,16 @@ readonly TAB=$'\t'
 
 usage() {
   cat >&2 <<'EOF'
-usage: zk <command> [title]
+usage: zk <command> [args]
 
 commands:
   new  [title]   search notes; create a new one (vim-zettel) when nothing is chosen
   open [title]   search notes and open the chosen one (never creates)
+  org  [--dry-run]
+                 organize notes by front-matter metadata:
+                   index: true  → 03-resources/index/
+                   ref: <ABNT>  → 03-resources/refs/{web,paper,book}
+                 --dry-run prints moves without executing them
 
 inside the picker:
   enter    open the highlighted note
@@ -78,6 +83,299 @@ create_note() {
   exec "$EDITOR_CMD" "+ZettelNew $title"
 }
 
+# Extract a scalar value from YAML front matter (between the first two --- lines).
+# Handles inline values (quoted or bare) and block scalars (| and >).
+get_meta() {
+  local file=$1 key=$2
+  awk -v key="$key" '
+    /^---[[:space:]]*$/ { ++sep; next }
+    sep == 2 { if (collecting) { print buf; exit } exit }
+    sep != 1 { next }
+    !collecting && $0 ~ ("^" key ":") {
+      val = $0
+      sub("^" key ":[[:space:]]*", "", val)
+      if (val ~ /^[|>][-+]?[[:space:]]*$/) {
+        collecting = 1; buf = ""; next
+      }
+      gsub(/^[[:space:]]*["'"'"']?|["'"'"']?[[:space:]]*$/, "", val)
+      print val; exit
+    }
+    collecting {
+      if ($0 ~ /^[[:space:]]/) {
+        line = $0; sub(/^[[:space:]]+/, "", line)
+        buf = buf (buf ? " " : "") line
+      } else {
+        print buf; exit
+      }
+    }
+  ' "$file"
+}
+
+# Classify an ABNT reference string into web, paper, or book.
+classify_ref() {
+  local ref=$1
+  # Web: has "Disponível em:" (ABNT NBR 6023 marker for online sources)
+  if printf '%s' "$ref" | grep -qiE 'dispon[íi]vel[[:space:]]+em:|available[[:space:]]+at:'; then
+    printf 'web'; return
+  fi
+  # Paper/periodical: has volume + number pattern (v. N, n. N or p. N)
+  if printf '%s' "$ref" | grep -qE 'v\.[[:space:]]*[0-9]' &&
+     printf '%s' "$ref" | grep -qE '[,[:space:]][np]\.[[:space:]]*[0-9]'; then
+    printf 'paper'; return
+  fi
+  printf 'book'
+}
+
+# Fix links after files are moved. Argument is the name of an associative array
+# mapping old_abs_path -> new_abs_path for every file that was moved.
+# Two passes per moved file:
+#   inbound : other notes that link (id) or (id.md) get the new relative path
+#   outbound: the moved file's own links to other notes get corrected since its
+#             directory changed
+fix_org_links() {
+  local -n _moves=$1
+
+  [[ ${#_moves[@]} -eq 0 ]] && return 0
+
+  local fixed=0
+
+  for old_path in "${!_moves[@]}"; do
+    local new_path="${_moves[$old_path]}"
+    local id new_dir
+    id=$(basename "$old_path" .md)
+    new_dir=$(dirname "$new_path")
+
+    # --- inbound: other notes → moved file ---
+    # Escape special regex/sed characters in the note id (may contain spaces, etc.)
+    local escaped_id
+    escaped_id=$(printf '%s' "$id" | sed 's/[[\.*^$()+?{|]/\\&/g')
+
+    while IFS= read -r linking_file; do
+      [[ $linking_file == "$new_path" ]] && continue
+
+      local link_dir rel rel_noext changed=false
+      link_dir=$(dirname "$linking_file")
+      rel=$(realpath --relative-to="$link_dir" "$new_path")
+      rel_noext="${rel%.md}"
+
+      # Bare link: (id) → (new_rel)
+      if grep -qF "($id)" "$linking_file"; then
+        sed -i "s|(${escaped_id})|(${rel_noext})|g" "$linking_file"
+        changed=true
+      fi
+      if grep -qF "($id.md)" "$linking_file"; then
+        sed -i "s|(${escaped_id}\.md)|(${rel})|g" "$linking_file"
+        changed=true
+      fi
+      # Path-prefixed link: (.../id) → (new_rel) — covers front-matter index: links
+      if grep -qE "\([^)]*/${escaped_id}\)" "$linking_file"; then
+        sed -i -E "s|\([^)]*/${escaped_id}\)|(${rel_noext})|g" "$linking_file"
+        changed=true
+      fi
+      if grep -qE "\([^)]*/${escaped_id}\.md\)" "$linking_file"; then
+        sed -i -E "s|\([^)]*/${escaped_id}\.md\)|(${rel})|g" "$linking_file"
+        changed=true
+      fi
+
+      if $changed; then
+        printf '  link fixed in %s\n' "${linking_file#"$HOME"/}"
+        fixed=$((fixed + 1))
+      fi
+    done < <(grep -rl --include='*.md' -E "${escaped_id}" "$HOME/org" 2>/dev/null)
+
+    # --- outbound: moved file → other notes (bare ids) ---
+    # Note IDs are full filenames without .md, e.g. "261217-1535-tecnologia de propósito geral"
+    local -a bare_ids
+    mapfile -t bare_ids < <(
+      grep -oP '\(\K[0-9]{6}-[0-9]{4}[^)]*(?=(?:\.md)?\))' "$new_path" 2>/dev/null |
+        sed 's/\.md$//' | sort -u
+    )
+
+    local linked_id
+    for linked_id in "${bare_ids[@]:-}"; do
+      [[ -z $linked_id ]] && continue
+      local linked_file
+      linked_file=$(find "$HOME/org" -name "${linked_id}.md" -not -path '*/.*' | head -1)
+      [[ -z $linked_file ]] && continue
+
+      local rel_out rel_out_noext
+      rel_out=$(realpath --relative-to="$new_dir" "$linked_file")
+      rel_out_noext="${rel_out%.md}"
+
+      # Only rewrite if the bare id no longer resolves from the new directory
+      [[ $rel_out_noext == "$linked_id" ]] && continue
+
+      # Escape special characters for use in sed pattern
+      local escaped_id
+      escaped_id=$(printf '%s' "$linked_id" | sed 's/[[\.*^$()+?{|]/\\&/g')
+
+      if grep -qF "($linked_id)" "$new_path"; then
+        sed -i "s|(${escaped_id})|(${rel_out_noext})|g" "$new_path"
+        printf '  outbound link %s updated in %s\n' "$linked_id" "${new_path#"$HOME"/}"
+        fixed=$((fixed + 1))
+      fi
+      if grep -qF "($linked_id.md)" "$new_path"; then
+        sed -i "s|(${escaped_id}\.md)|(${rel_out})|g" "$new_path"
+      fi
+    done
+  done
+
+  printf 'links: fixed %d file(s)\n' "$fixed"
+}
+
+# After moving files, scan ALL notes for index: [Title](path) metadata and
+# add a backlink inside the referenced index note (above the right section).
+# Ref notes go under "# Referências"; everything else under "# Permanentes".
+# Safe to run multiple times — skips if the note ID is already linked.
+add_index_backlinks() {
+  local added=0
+
+  while IFS= read -r -d '' file; do
+    local index_val
+    index_val=$(get_meta "$file" "index")
+
+    # Only process notes whose index field is a markdown link [T](path)
+    [[ -z $index_val || $index_val == "true" ]] && continue
+    printf '%s' "$index_val" | grep -qE '^\[.*\]\(.+\)$' || continue
+
+    # Extract the path portion from [Title](path) and derive the note ID
+    # (last path component without .md). Use find-by-name so the index note
+    # is located even if it was just moved by this org run.
+    local link_path linked_id
+    link_path=$(printf '%s' "$index_val" | grep -oE '\([^)]+\)$' | tr -d '()')
+    [[ -z $link_path ]] && continue
+    linked_id=$(basename "$link_path" .md)
+
+    local index_note
+    index_note=$(find "$HOME/org" -name "${linked_id}.md" -not -path '*/.*' | head -1)
+    # Fallback: treat as prefix (ID without title suffix)
+    if [[ -z $index_note ]]; then
+      index_note=$(find "$HOME/org" -name "${linked_id}-*.md" -not -path '*/.*' | head -1)
+    fi
+    [[ -f $index_note ]] || continue
+
+    # Confirm target is an index note
+    local target_idx
+    target_idx=$(get_meta "$index_note" "index")
+    [[ $target_idx == "true" ]] || continue
+
+    # Skip if this note's ID is already anywhere in the index note
+    local fname_noext
+    fname_noext=$(basename "$file" .md)
+    grep -qF "$fname_noext" "$index_note" && continue
+
+    # Pick section: ref notes → # Referências, others → # Permanentes
+    local ref_val section
+    ref_val=$(get_meta "$file" "ref")
+    if [[ -n $ref_val ]]; then
+      section="# Referências"
+    else
+      section="# Permanentes"
+    fi
+
+    # Build the link
+    local title note_rel link
+    title=$(get_meta "$file" "title")
+    [[ -z $title ]] && title="$fname_noext"
+    note_rel=$(realpath --relative-to="$(dirname "$index_note")" "$file")
+    note_rel="${note_rel%.md}"
+    link="[$title]($note_rel)"
+
+    # Insert the link as first item of the target section.
+    # Create the section if it doesn't exist yet.
+    if grep -qF "$section" "$index_note"; then
+      awk -v sec="$section" -v lnk="$link" '
+        $0 == sec { print; print lnk; next }
+        { print }
+      ' "$index_note" > "${index_note}.tmp" && mv "${index_note}.tmp" "$index_note"
+    else
+      printf '\n%s\n%s\n' "$section" "$link" >> "$index_note"
+    fi
+
+    printf '  backlink added to %s\n' "${index_note#"$HOME"/}"
+    added=$((added + 1))
+  done < <(find "$HOME/org" -type f -name '*.md' -not -path '*/.*' -print0 | sort -z)
+
+  printf 'index: added %d backlink(s)\n' "$added"
+}
+
+cmd_org() {
+  local dry_run=false
+  [[ ${1:-} == --dry-run ]] && dry_run=true
+
+  local index_dir="$NOTES_DIR/index"
+  local refs_dir="$NOTES_DIR/refs"
+
+  if ! $dry_run; then
+    mkdir -p "$index_dir" "$refs_dir/web" "$refs_dir/paper" "$refs_dir/book"
+  fi
+
+  # Collect planned moves first so we can skip conflicts and report cleanly
+  local -a src_files=() dst_dirs=()
+
+  while IFS= read -r -d '' file; do
+    local index_val ref_val dest
+
+    index_val=$(get_meta "$file" "index")
+    ref_val=$(get_meta "$file" "ref")
+
+    if [[ $index_val == "true" ]]; then
+      dest="$index_dir"
+    elif [[ -n $ref_val && $ref_val != "true" ]]; then
+      dest="$refs_dir/$(classify_ref "$ref_val")"
+    else
+      continue
+    fi
+
+    local fname
+    fname=$(basename "$file")
+    [[ $file == "$dest/$fname" ]] && continue
+
+    if [[ -e "$dest/$fname" ]]; then
+      printf 'zk org: skipping %s (conflict at destination)\n' "$fname" >&2
+      continue
+    fi
+
+    src_files+=("$file")
+    dst_dirs+=("$dest")
+  done < <(find "$HOME/org" -type f -name '*.md' -not -path '*/.*' \
+    -not -path "$index_dir/*" \
+    -not -path "$refs_dir/*" \
+    -print0 | sort -z)
+
+  local i
+  for i in "${!src_files[@]}"; do
+    printf 'move: %s\n   → %s/\n' "${src_files[$i]#"$HOME"/}" "${dst_dirs[$i]#"$HOME"/}"
+  done
+
+  if $dry_run; then
+    if [[ ${#src_files[@]} -eq 0 ]]; then
+      printf 'org: dry run — nothing to move\n'
+    else
+      printf '\norg: dry run — %d note(s) would be moved, links would be fixed\n' "${#src_files[@]}"
+    fi
+    return 0
+  fi
+
+  if [[ ${#src_files[@]} -gt 0 ]]; then
+    # Execute all moves and record old→new mapping for the link fixer
+    local -A moved_map
+    for i in "${!src_files[@]}"; do
+      local src="${src_files[$i]}" dst="${dst_dirs[$i]}" fname
+      fname=$(basename "${src_files[$i]}")
+      mv -- "$src" "$dst/"
+      moved_map["$src"]="$dst/$fname"
+    done
+    printf '\norg: moved %d note(s)\n\n' "${#src_files[@]}"
+    fix_org_links moved_map
+    printf '\n'
+  else
+    printf 'org: nothing to move\n\n'
+  fi
+
+  add_index_backlinks
+}
+
 cmd_search() {
   local mode=$1 query=$2
   local expect='' status=0 out
@@ -126,6 +424,7 @@ main() {
 
   case $cmd in
     new | open) cmd_search "$cmd" "$*" ;;
+    org) cmd_org "${1:-}" ;;
     -h | --help | help) usage ;;
     *) printf 'zk: unknown command: %s\n' "$cmd" >&2; usage ;;
   esac
