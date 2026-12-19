@@ -182,7 +182,7 @@ fix_org_links() {
         printf '  link fixed in %s\n' "${linking_file#"$HOME"/}"
         fixed=$((fixed + 1))
       fi
-    done < <(grep -rl --include='*.md' -E "${escaped_id}" "$HOME/org" 2>/dev/null)
+    done < <(grep -rl --include='*.md' -E "${escaped_id}" "$NOTES_DIR" 2>/dev/null)
 
     # --- outbound: moved file → other notes (bare ids) ---
     # Note IDs are full filenames without .md, e.g. "261217-1535-tecnologia de propósito geral"
@@ -196,7 +196,7 @@ fix_org_links() {
     for linked_id in "${bare_ids[@]:-}"; do
       [[ -z $linked_id ]] && continue
       local linked_file
-      linked_file=$(find "$HOME/org" -name "${linked_id}.md" -not -path '*/.*' | head -1)
+      linked_file=$(find "$NOTES_DIR" -name "${linked_id}.md" -not -path '*/.*' | head -1)
       [[ -z $linked_file ]] && continue
 
       local rel_out rel_out_noext
@@ -248,10 +248,10 @@ add_index_backlinks() {
     linked_id=$(basename "$link_path" .md)
 
     local index_note
-    index_note=$(find "$HOME/org" -name "${linked_id}.md" -not -path '*/.*' | head -1)
+    index_note=$(find "$NOTES_DIR" -name "${linked_id}.md" -not -path '*/.*' | head -1)
     # Fallback: treat as prefix (ID without title suffix)
     if [[ -z $index_note ]]; then
-      index_note=$(find "$HOME/org" -name "${linked_id}-*.md" -not -path '*/.*' | head -1)
+      index_note=$(find "$NOTES_DIR" -name "${linked_id}-*.md" -not -path '*/.*' | head -1)
     fi
     [[ -f $index_note ]] || continue
 
@@ -295,7 +295,7 @@ add_index_backlinks() {
 
     printf '  backlink added to %s\n' "${index_note#"$HOME"/}"
     added=$((added + 1))
-  done < <(find "$HOME/org" -type f -name '*.md' -not -path '*/.*' -print0 | sort -z)
+  done < <(find "$NOTES_DIR" -type f -name '*.md' -not -path '*/.*' -print0 | sort -z)
 
   printf 'index: added %d backlink(s)\n' "$added"
 }
@@ -339,7 +339,7 @@ cmd_org() {
 
     src_files+=("$file")
     dst_dirs+=("$dest")
-  done < <(find "$HOME/org" -type f -name '*.md' -not -path '*/.*' \
+  done < <(find "$NOTES_DIR" -type f -name '*.md' -not -path '*/.*' \
     -not -path "$index_dir/*" \
     -not -path "$refs_dir/*" \
     -print0 | sort -z)

@@ -207,6 +207,9 @@ let g:vimwiki_list = [{'path': '~/org/', 'syntax': 'markdown', 'ext': 'md'}]
 let g:vimwiki_global_ext = 0
 let g:zettel_format = "%y%m%d-%H%M-%title"
 
+" File names: the title part has no spaces or hyphens (Bruce Lee -> brucelee);
+" see ~/.vim/after/plugin/zettel_filename.vim
+
 ""
 " Look and Feel
 ""
