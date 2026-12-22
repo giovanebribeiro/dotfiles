@@ -95,7 +95,8 @@ Plugin 'vim-scripts/loremipsum'
 Plugin 'mhinz/vim-startify'
 " Chordpro support
 Plugin 'vim-scripts/chordpro.vim'
- 
+" Calendar on vim (plugin from http://vim-scripts.org/vim/scripts.html)
+Plugin 'calendar.vim'
 
 call vundle#end()            " required
 filetype plugin indent on    " required
@@ -129,8 +130,8 @@ set updatetime=250
 " General configurations
 ""
 " file encoding
-set encoding=UTF-8
-set fileencoding=UTF-8
+set encoding=utf-8
+set fileencoding=utf-8
 set backspace=indent,eol,start " make backspace behave properly in insert mode
 set showcmd " display incomplete commands
 
@@ -203,9 +204,19 @@ augroup END
 
 "Zettelkasten
 let g:nv_search_paths = ['~/org/']
-let g:vimwiki_list = [{'path': '~/org/', 'syntax': 'markdown', 'ext': 'md'}]
+let g:vimwiki_list = [
+            \ {'path': '~/org/', 'syntax': 'markdown', 'ext': 'md'}
+            \ ,{'path': '~/org/index/', 'syntax': 'markdown', 'ext': 'md'}
+            \ ,{'path': '~/org/refs/', 'syntax': 'markdown', 'ext': 'md'}
+            \ ]
 let g:vimwiki_global_ext = 0
+let g:vimwiki_use_calendar = 1
 let g:zettel_format = "%y%m%d-%H%M-%title"
+let g:zettel_options = [
+            \ { "template": '~/org/utils/templates/default.tmpl' }
+            \ ,{ "template": '~/org/utils/templates/index.tmpl' }
+            \ ,{ "template": '~/org/utils/templates/ref.tmpl' }
+            \ ]
 
 " File names: the title part has no spaces or hyphens (Bruce Lee -> brucelee);
 " see ~/.vim/after/plugin/zettel_filename.vim
@@ -282,6 +293,7 @@ noremap <Leader>P "+p
 " ** Zettelkasten note
 noremap <leader>zn :ZettelNew<space> 
 noremap <leader>zo :ZettelOpen<CR> 
+"nnoremap H ^
 
 "Better scrolling
 noremap <C-j> 10<C-e>
