@@ -95,8 +95,7 @@ Plugin 'vim-scripts/loremipsum'
 Plugin 'mhinz/vim-startify'
 " Chordpro support
 Plugin 'vim-scripts/chordpro.vim'
-" Calendar on vim (plugin from http://vim-scripts.org/vim/scripts.html)
-Plugin 'calendar.vim'
+Plugin 'itchyny/calendar.vim'
 
 call vundle#end()            " required
 filetype plugin indent on    " required
@@ -198,16 +197,27 @@ let g:vrc_output_buffers_custom_mapping = {
 " Keep vim folds on save
 augroup remember_folds
   autocmd!
-  autocmd BufWinLeave * mkview
-  autocmd BufWinEnter * silent! loadview
+  autocmd BufWinLeave * if expand('%') != '' && &buftype == '' | silent! mkview | endif
+  autocmd BufWinEnter * if expand('%') != '' && &buftype == '' | silent! loadview | endif
 augroup END
+
+" Calendar
+let g:calendar_locale='default'
+let g:calendar_first_day='sunday'
+
+function! CalendarAction(day, month, year, week, dir)
+  let l:date = printf('%04d-%02d-%02d', a:year, a:month, a:day)
+  call vimwiki#diary#make_note(0, 0, l:date)
+endfunction
+let g:calendar_action = 'CalendarAction'
 
 "Zettelkasten
 let g:nv_search_paths = ['~/org/']
+let nested_syntaxes = {'python': 'python', 'c++': 'cpp', 'java': 'java'}
 let g:vimwiki_list = [
-            \ {'path': '~/org/', 'syntax': 'markdown', 'ext': 'md'}
+            \ {'path': '~/org/', 'syntax': 'markdown', 'ext': 'md', 'nested_sintaxes': nested_syntaxes, 'diary_start_week_day': 'sunday', 'diary_rel_path': '00-inbox/'}
             \ ,{'path': '~/org/index/', 'syntax': 'markdown', 'ext': 'md'}
-            \ ,{'path': '~/org/refs/', 'syntax': 'markdown', 'ext': 'md'}
+            \ ,{'path': '~/org/refs/', 'syntax': 'markdown', 'ext': 'md', 'nested_sintaxes': nested_syntaxes}
             \ ]
 let g:vimwiki_global_ext = 0
 let g:vimwiki_use_calendar = 1
