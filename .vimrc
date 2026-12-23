@@ -205,11 +205,16 @@ augroup END
 let g:calendar_locale='default'
 let g:calendar_first_day='sunday'
 
-function! CalendarAction(day, month, year, week, dir)
-  let l:date = printf('%04d-%02d-%02d', a:year, a:month, a:day)
+function! s:CalendarOpenDiary()
+  let [y, m, d] = b:calendar.day().get_ymd()
+  let l:date = printf('%04d-%02d-%02d', y, m, d)
   call vimwiki#diary#make_note(0, 0, l:date)
 endfunction
-let g:calendar_action = 'CalendarAction'
+
+augroup CalendarVimwiki
+  autocmd!
+  autocmd FileType calendar nnoremap <buffer><silent> <CR> :call <SID>CalendarOpenDiary()<CR>
+augroup END
 
 "Zettelkasten
 let g:nv_search_paths = ['~/org/']
