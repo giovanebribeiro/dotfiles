@@ -57,7 +57,6 @@ Plugin 'vimwiki/vimwiki'
 Plugin 'michal-h21/vim-zettel'
 " Must come before vim-markdown
 Plugin 'godlygeek/tabular'
-Plugin 'preservim/vim-markdown'
 
 "
 " General programming
@@ -95,7 +94,7 @@ Plugin 'vim-scripts/loremipsum'
 Plugin 'mhinz/vim-startify'
 " Chordpro support
 Plugin 'vim-scripts/chordpro.vim'
- 
+Plugin 'itchyny/calendar.vim'
 
 call vundle#end()            " required
 filetype plugin indent on    " required
@@ -129,8 +128,8 @@ set updatetime=250
 " General configurations
 ""
 " file encoding
-set encoding=UTF-8
-set fileencoding=UTF-8
+set encoding=utf-8
+set fileencoding=utf-8
 set backspace=indent,eol,start " make backspace behave properly in insert mode
 set showcmd " display incomplete commands
 
@@ -194,18 +193,107 @@ let g:vrc_output_buffers_custom_mapping = {
   \ 'application/vnd.trillia+json': 'jq .',
   \ }
 
+" Text-based browser via lynx -dump, rendered into a vim buffer (like webBrowser.vim)
+let g:WbDumpPath = expand('~/.cache/vim-webbrowser/')
+
+function! s:WbExtractUrl() abort
+  let l:line  = getline('.')
+  let l:col   = col('.')
+  let l:start = 0
+  while 1
+    let l:mpos = matchstrpos(l:line, '\[.\{-}\]([^)]\+)', l:start)
+    if l:mpos[1] == -1 | break | endif
+    if l:col >= l:mpos[1] + 1 && l:col <= l:mpos[2]
+      return matchstr(l:mpos[0], '(\zs[^)]\+\ze)')
+    endif
+    let l:start = l:mpos[2]
+  endwhile
+  let l:url = expand('<cfile>')
+  return l:url =~# '^https\?://' ? l:url : ''
+endfunction
+
+function! WbOpen(url) abort
+  if !isdirectory(g:WbDumpPath)
+    call mkdir(g:WbDumpPath, 'p')
+  endif
+  let l:dumpFile = g:WbDumpPath . substitute(a:url, '[/:?=&%#*<>|"\\]', '_', 'g')
+  call system('lynx -dump ' . shellescape(a:url) . ' > ' . shellescape(l:dumpFile))
+  tabnew
+  setlocal buftype=nofile bufhidden=wipe nobuflisted noswapfile
+  execute 'silent 0read ' . fnameescape(l:dumpFile)
+  call setline(1, a:url)
+  normal! gg
+  syntax reset
+  syntax match Title /\%1l.*/
+  syntax match Keyword /\[\d\+\]/
+  " <space>l — follow numbered link under cursor
+  nnoremap <buffer> <space>l :call <SID>WbFollowLink()<CR>
+  " <space>j / <space>k — jump to next / previous link reference
+  nnoremap <buffer> <space>j /\[\d\+\]<CR>
+  nnoremap <buffer> <space>k ?\[\d\+\]<CR>
+endfunction
+
+function! s:WbFollowLink() abort
+  let l:ref = matchstr(expand('<cword>'), '\d\+')
+  if l:ref ==# '' | echo 'Cursor not on a link number' | return | endif
+  let l:url = matchstr(join(getline(1, '$'), "\n"),
+        \ '\.' . l:ref . '\.\s*\zshttps\?://\S\+')
+  if l:url ==# '' | echo 'Link ' . l:ref . ' not found' | return | endif
+  call WbOpen(l:url)
+endfunction
+
+function! s:OpenLinkInLynx() abort
+  let l:url = s:WbExtractUrl()
+  if l:url ==# ''
+    echo 'No link found under cursor'
+    return
+  endif
+  call WbOpen(l:url)
+endfunction
+
+augroup markdown_gx
+  autocmd!
+  autocmd FileType markdown,vimwiki nnoremap <buffer> gx :call <SID>OpenLinkInLynx()<CR>
+augroup END
+
 " Keep vim folds on save
 augroup remember_folds
   autocmd!
-  autocmd BufWinLeave * mkview
-  autocmd BufWinEnter * silent! loadview
+  autocmd BufWinLeave * if expand('%') != '' && &buftype == '' | silent! mkview | endif
+  autocmd BufWinEnter * if expand('%') != '' && &buftype == '' | silent! loadview | endif
+augroup END
+
+" Calendar
+let g:calendar_locale='default'
+let g:calendar_first_day='sunday'
+
+function! s:CalendarOpenDiary()
+  let [y, m, d] = b:calendar.day().get_ymd()
+  let l:date = printf('%04d-%02d-%02d', y, m, d)
+  call vimwiki#diary#make_note(0, 0, l:date)
+endfunction
+
+augroup CalendarVimwiki
+  autocmd!
+  autocmd FileType calendar nnoremap <buffer><silent> <CR> :call <SID>CalendarOpenDiary()<CR>
 augroup END
 
 "Zettelkasten
 let g:nv_search_paths = ['~/org/']
-let g:vimwiki_list = [{'path': '~/org/', 'syntax': 'markdown', 'ext': 'md'}]
+let nested_syntaxes = {'python': 'python', 'c++': 'cpp', 'java': 'java'}
+let g:vimwiki_list = [
+            \ {'path': '~/org/', 'syntax': 'markdown', 'ext': 'md', 'nested_sintaxes': nested_syntaxes, 'diary_start_week_day': 'sunday', 'diary_rel_path': '00-inbox/'}
+            \ ,{'path': '~/org/index/', 'syntax': 'markdown', 'ext': 'md'}
+            \ ,{'path': '~/org/refs/', 'syntax': 'markdown', 'ext': 'md', 'nested_sintaxes': nested_syntaxes}
+            \ ]
 let g:vimwiki_global_ext = 0
+let g:vimwiki_use_calendar = 1
 let g:zettel_format = "%y%m%d-%H%M-%title"
+let g:zettel_options = [
+            \ { "template": '~/org/utils/templates/default.tmpl' }
+            \ ,{ "template": '~/org/utils/templates/index.tmpl' }
+            \ ,{ "template": '~/org/utils/templates/ref.tmpl' }
+            \ ]
 
 " File names: the title part has no spaces or hyphens (Bruce Lee -> brucelee);
 " see ~/.vim/after/plugin/zettel_filename.vim
@@ -282,6 +370,7 @@ noremap <Leader>P "+p
 " ** Zettelkasten note
 noremap <leader>zn :ZettelNew<space> 
 noremap <leader>zo :ZettelOpen<CR> 
+"nnoremap H ^
 
 "Better scrolling
 noremap <C-j> 10<C-e>

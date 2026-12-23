@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 # zk - manage Zettelkasten notes (vimwiki + vim-zettel) without opening vim by hand.
 #
-#   zk new  [title]   fuzzy-search notes; if none selected/matched, create one via :ZettelNew
-#   zk open [title]   fuzzy-search notes and open the selected one; never creates
+#   zk new  [-t TYPE] [title]   fuzzy-search notes; create one via :ZettelNew when nothing chosen
+#   zk open [title]             fuzzy-search notes and open the selected one; never creates
+#   zk org  [--dry-run]         organize notes by front-matter metadata
+#
+# Note types (-t): main (default), index, ref
+#   main   → ~/org/           template: default.tmpl  (wiki 1)
+#   index  → ~/org/index/     template: index.tmpl    (wiki 2)
+#   ref    → ~/org/refs/      template: ref.tmpl      (wiki 3)
 #
 # Env:
 #   ZK_DIR  notes root (default: ~/org, same as g:vimwiki_list in .vimrc)
@@ -18,12 +24,14 @@ usage() {
 usage: zk <command> [args]
 
 commands:
-  new  [title]   search notes; create a new one (vim-zettel) when nothing is chosen
+  new  [-t TYPE] [title]
+                 search notes; create a new one (vim-zettel) when nothing is chosen
+                 TYPE: main (default), index, ref
   open [title]   search notes and open the chosen one (never creates)
   org  [--dry-run]
                  organize notes by front-matter metadata:
-                   index: true  → 03-resources/index/
-                   ref: <ABNT>  → 03-resources/refs/{web,paper,book}
+                   index: true  → index/
+                   ref: <value> → refs/
                  --dry-run prints moves without executing them
 
 inside the picker:
@@ -76,12 +84,25 @@ open_note() {
 }
 
 create_note() {
-  local title=$1
+  local title=$1 note_type=${2:-main}
   [[ -n $title ]] || die 'empty title, nothing to create'
   # '|' would terminate the ex command passed to vim
   title=${title//|/ }
-  # vim must be able to resolve the vimwiki: wiki 0 is used when outside a wiki buffer
-  exec "$EDITOR_CMD" "+ZettelNew $title"
+
+  # VimwikiIndex is 1-based; indices match g:vimwiki_list / g:zettel_options order
+  local wiki_num
+  case $note_type in
+    main)  wiki_num=1 ;;
+    index) wiki_num=2 ;;
+    ref)   wiki_num=3 ;;
+    *) die "unknown note type: $note_type (use main, index, ref)" ;;
+  esac
+
+  if [[ $wiki_num -eq 1 ]]; then
+    exec "$EDITOR_CMD" "+ZettelNew $title"
+  else
+    exec "$EDITOR_CMD" -c "VimwikiIndex $wiki_num" -c "ZettelNew $title"
+  fi
 }
 
 # Extract a scalar value from YAML front matter (between the first two --- lines).
@@ -112,19 +133,33 @@ get_meta() {
   ' "$file"
 }
 
-# Classify an ABNT reference string into web, paper, or book.
-classify_ref() {
-  local ref=$1
-  # Web: has "Disponível em:" (ABNT NBR 6023 marker for online sources)
-  if printf '%s' "$ref" | grep -qiE 'dispon[íi]vel[[:space:]]+em:|available[[:space:]]+at:'; then
-    printf 'web'; return
-  fi
-  # Paper/periodical: has volume + number pattern (v. N, n. N or p. N)
-  if printf '%s' "$ref" | grep -qE 'v\.[[:space:]]*[0-9]' &&
-     printf '%s' "$ref" | grep -qE '[,[:space:]][np]\.[[:space:]]*[0-9]'; then
-    printf 'paper'; return
-  fi
-  printf 'book'
+# Rename notes whose title part (after YYMMDD-HHMM-) contains spaces or punctuation.
+# Populates the associative array named by $1 with old_path → new_path entries so the
+# caller can pass it straight to fix_org_links.
+collect_sanitize_renames() {
+  local -n _renames=$1
+  local _dry=$2
+
+  while IFS= read -r -d '' file; do
+    local dir base prefix title_raw title_clean
+    dir=$(dirname "$file")
+    base=$(basename "$file" .md)
+
+    [[ $base =~ ^([0-9]{6}-[0-9]{4}-)(.+)$ ]] || continue
+    prefix="${BASH_REMATCH[1]}"
+    title_raw="${BASH_REMATCH[2]}"
+    title_clean=$(printf '%s' "$title_raw" | sed 's/[^[:alnum:]]//g')
+    [[ $title_clean == "$title_raw" ]] && continue
+
+    local dst="$dir/${prefix}${title_clean}.md"
+    if [[ -e $dst ]]; then
+      printf 'zk org: skipping rename of %s (conflict)\n' "$base" >&2
+      continue
+    fi
+
+    printf 'rename: %s\n     → %s\n' "${file#"$HOME"/}" "${dst#"$HOME"/}"
+    $_dry || { mv -- "$file" "$dst"; _renames["$file"]="$dst"; }
+  done < <(find "$HOME/org" -type f -name '*.md' -not -path '*/.*' -print0 | sort -z)
 }
 
 # Fix links after files are moved. Argument is the name of an associative array
@@ -308,10 +343,21 @@ cmd_org() {
   local refs_dir="$NOTES_DIR/refs"
 
   if ! $dry_run; then
-    mkdir -p "$index_dir" "$refs_dir/web" "$refs_dir/paper" "$refs_dir/book"
+    mkdir -p "$index_dir" "$refs_dir"
   fi
 
-  # Collect planned moves first so we can skip conflicts and report cleanly
+  # Step 1: sanitize filenames (remove spaces / punctuation from title part)
+  local -A sanitize_map=()
+  collect_sanitize_renames sanitize_map $dry_run
+  if [[ ${#sanitize_map[@]} -gt 0 ]]; then
+    printf '\nsanitize: renamed %d file(s)\n\n' "${#sanitize_map[@]}"
+    fix_org_links sanitize_map
+    printf '\n'
+  elif ! $dry_run; then
+    printf 'sanitize: nothing to rename\n\n'
+  fi
+
+  # Step 2: Collect planned directory moves
   local -a src_files=() dst_dirs=()
 
   while IFS= read -r -d '' file; do
@@ -323,7 +369,7 @@ cmd_org() {
     if [[ $index_val == "true" ]]; then
       dest="$index_dir"
     elif [[ -n $ref_val && $ref_val != "true" ]]; then
-      dest="$refs_dir/$(classify_ref "$ref_val")"
+      dest="$refs_dir"
     else
       continue
     fi
@@ -378,7 +424,19 @@ cmd_org() {
 }
 
 cmd_search() {
-  local mode=$1 query=$2
+  local mode=$1; shift
+  local note_type=main query=''
+
+  # Parse -t/--type flag; remaining args become the query
+  while [[ $# -gt 0 ]]; do
+    case $1 in
+      -t|--type)
+        [[ $# -ge 2 ]] || die '-t requires a type argument (main, index, ref)'
+        note_type=$2; shift 2 ;;
+      *) query="${query:+$query }$1"; shift ;;
+    esac
+  done
+
   local expect='' status=0 out
   [[ $mode == new ]] && expect=ctrl-n
 
@@ -405,7 +463,7 @@ cmd_search() {
 
   if [[ $mode == new ]]; then
     if [[ $key == ctrl-n || -z $selection ]]; then
-      create_note "$typed"
+      create_note "$typed" "$note_type"
     fi
     open_note "$selection"
   fi
@@ -424,7 +482,7 @@ main() {
   shift
 
   case $cmd in
-    new | open) cmd_search "$cmd" "$*" ;;
+    new | open) cmd_search "$cmd" "$@" ;;
     org) cmd_org "${1:-}" ;;
     -h | --help | help) usage ;;
     *) printf 'zk: unknown command: %s\n' "$cmd" >&2; usage ;;
