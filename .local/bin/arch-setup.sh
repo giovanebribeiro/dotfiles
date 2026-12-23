@@ -16,7 +16,7 @@ pacman -Syy alacritty cmake hyprland pipewire wireplumber \
     pavucontrol bluez bluez-utils nerd-font hypridle zip go fzf cronie \
     obsidian blueman pwgen gnupg tree git xclip pass cups cups-pdf \
     hyprshutdown powerline-fonts rclone inter-font imagemagick emacs \
-    fuzzel
+    fuzzel lynx
 
 echo "Enable docker"
 sudo systemctl enable docker.service

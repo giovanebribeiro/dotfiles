@@ -57,7 +57,6 @@ Plugin 'vimwiki/vimwiki'
 Plugin 'michal-h21/vim-zettel'
 " Must come before vim-markdown
 Plugin 'godlygeek/tabular'
-Plugin 'preservim/vim-markdown'
 
 "
 " General programming
@@ -193,6 +192,69 @@ let g:vrc_output_buffers_custom_mapping = {
   \ 'application/json': 'jq .',
   \ 'application/vnd.trillia+json': 'jq .',
   \ }
+
+" Text-based browser via lynx -dump, rendered into a vim buffer (like webBrowser.vim)
+let g:WbDumpPath = expand('~/.cache/vim-webbrowser/')
+
+function! s:WbExtractUrl() abort
+  let l:line  = getline('.')
+  let l:col   = col('.')
+  let l:start = 0
+  while 1
+    let l:mpos = matchstrpos(l:line, '\[.\{-}\]([^)]\+)', l:start)
+    if l:mpos[1] == -1 | break | endif
+    if l:col >= l:mpos[1] + 1 && l:col <= l:mpos[2]
+      return matchstr(l:mpos[0], '(\zs[^)]\+\ze)')
+    endif
+    let l:start = l:mpos[2]
+  endwhile
+  let l:url = expand('<cfile>')
+  return l:url =~# '^https\?://' ? l:url : ''
+endfunction
+
+function! WbOpen(url) abort
+  if !isdirectory(g:WbDumpPath)
+    call mkdir(g:WbDumpPath, 'p')
+  endif
+  let l:dumpFile = g:WbDumpPath . substitute(a:url, '[/:?=&%#*<>|"\\]', '_', 'g')
+  call system('lynx -dump ' . shellescape(a:url) . ' > ' . shellescape(l:dumpFile))
+  tabnew
+  setlocal buftype=nofile bufhidden=wipe nobuflisted noswapfile
+  execute 'silent 0read ' . fnameescape(l:dumpFile)
+  call setline(1, a:url)
+  normal! gg
+  syntax reset
+  syntax match Title /\%1l.*/
+  syntax match Keyword /\[\d\+\]/
+  " <space>l — follow numbered link under cursor
+  nnoremap <buffer> <space>l :call <SID>WbFollowLink()<CR>
+  " <space>j / <space>k — jump to next / previous link reference
+  nnoremap <buffer> <space>j /\[\d\+\]<CR>
+  nnoremap <buffer> <space>k ?\[\d\+\]<CR>
+endfunction
+
+function! s:WbFollowLink() abort
+  let l:ref = matchstr(expand('<cword>'), '\d\+')
+  if l:ref ==# '' | echo 'Cursor not on a link number' | return | endif
+  let l:url = matchstr(join(getline(1, '$'), "\n"),
+        \ '\.' . l:ref . '\.\s*\zshttps\?://\S\+')
+  if l:url ==# '' | echo 'Link ' . l:ref . ' not found' | return | endif
+  call WbOpen(l:url)
+endfunction
+
+function! s:OpenLinkInLynx() abort
+  let l:url = s:WbExtractUrl()
+  if l:url ==# ''
+    echo 'No link found under cursor'
+    return
+  endif
+  call WbOpen(l:url)
+endfunction
+
+augroup markdown_gx
+  autocmd!
+  autocmd FileType markdown,vimwiki nnoremap <buffer> gx :call <SID>OpenLinkInLynx()<CR>
+augroup END
 
 " Keep vim folds on save
 augroup remember_folds
